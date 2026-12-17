@@ -172,12 +172,12 @@ vm.runInContext(
     sandbox.WidgetMetadata.modules[0].functionName,
     "loadSubtitle",
   );
-  // v1.6.1：版本、默认特效优先、射手 Token 参数
-  assert.strictEqual(sandbox.WidgetMetadata.version, "1.6.1");
+  // v1.6.2：版本、默认特效优先、射手 Token 参数
+  assert.strictEqual(sandbox.WidgetMetadata.version, "1.6.2");
   const gp = Object.fromEntries(
     sandbox.WidgetMetadata.globalParams.map((x) => [x.name, x]),
   );
-  // v1.6.1 起移除样式代理设置（Rex 自带字幕外观调整）
+  // v1.6.2 起移除样式代理设置（Rex 自带字幕外观调整）
   assert.ok(!gp.styleProxy && !gp.subColor && !gp.styleProxyBase);
   const styleParam = sandbox.WidgetMetadata.globalParams.find(
     (p) => p.name === "subtitleStyle",
@@ -250,7 +250,7 @@ vm.runInContext(
     "bilingual",
   );
 
-  // v1.6.1：无 Token 时跳过射手源（不发请求、结果无射手网）
+  // v1.6.2：无 Token 时跳过射手源（不发请求、结果无射手网）
   const assrtCallsBefore = requestedUrls.filter((u) =>
     u.includes("api.assrt.net"),
   ).length;
@@ -260,7 +260,7 @@ vm.runInContext(
     "无 Token 结果不应含射手网",
   );
 
-  // v1.6.1：有 Token 时射手特效字幕排前，且从 filelist 挑中正确集数简中 ass
+  // v1.6.2：有 Token 时射手特效字幕排前，且从 filelist 挑中正确集数简中 ass
   const assrtResults = await sandbox.loadSubtitle({
     seriesName: "生万物",
     type: "tv",
@@ -286,7 +286,7 @@ vm.runInContext(
     "同一射手 id 只应取一次详情",
   );
 
-  // v1.6.1：OpenSubtitles 并行搜索——迅雷已有好结果时 OS 结果仍参与排序
+  // v1.6.2：OpenSubtitles 并行搜索——迅雷已有好结果时 OS 结果仍参与排序
   openSubtitlesSample = [
     {
       IDSubtitleFile: "999",
@@ -347,7 +347,7 @@ vm.runInContext(
     "zip 不应包样式代理",
   );
 
-  // v1.6.1：样式代理纯函数
+  // v1.6.2：样式代理纯函数
   const { transformSubtitle, isPrivateHost } = require("./api/style.js");
   const assSample = [
     "[Script Info]",

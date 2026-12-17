@@ -6,7 +6,7 @@
 var WidgetMetadata = {
   id: "magic.subtitle",
   title: "多源字幕（Magic）",
-  version: "1.6.1",
+  version: "1.6.2",
   requiredVersion: "0.0.1",
   description:
     "多源匹配字幕：射手网(伪)为主力（需填 Token），OpenSubtitles 并行搜索，迅雷兜底；简中与双语、特效 ASS 字幕优先。作者自维护明文版。",
@@ -604,8 +604,25 @@ function pickAssrtFile(filelist, ctx, subLang) {
   return best;
 }
 
+// 射手结果内存缓存：同一部片短时间内重复打开字幕列表/快速切换时
+// 直接复用，不再消耗 5 次/分钟的配额（Rex 若每次重建 JS 环境则自动失效）。
+var ASSRT_CACHE = {};
+var ASSRT_CACHE_TTL = 15 * 60 * 1000;
+
 async function fetchAssrt(ctx, langPref, token) {
   if (!token) return []; // 没填 Token 静默跳过，不影响其他源
+  var cacheKey = [
+    ctx.title,
+    ctx.originalTitle,
+    ctx.season,
+    ctx.episode,
+    langPref,
+    CURRENT_STYLE,
+  ].join("|");
+  var cached = ASSRT_CACHE[cacheKey];
+  if (cached && Date.now() - cached.at < ASSRT_CACHE_TTL) {
+    return cached.out.slice();
+  }
   var queries = [];
   function addQuery(v) {
     var t = textOf(v).replace(/\s+/g, " ").trim();
@@ -626,6 +643,15 @@ async function fetchAssrt(ctx, langPref, token) {
     var seenIds = {};
     var candidates = [];
     for (var q = 0; q < queries.length; q++) {
+      // 第一个查询词已有片名命中候选时不再发第二个，省配额
+      if (
+        q > 0 &&
+        candidates.some(function (c) {
+          return c.titleHit;
+        })
+      ) {
+        break;
+      }
       var subs = await assrtGet(
         "/search?token=" +
           encodeURIComponent(token) +
@@ -746,6 +772,9 @@ async function fetchAssrt(ctx, langPref, token) {
             langPref,
           ) + 45,
       });
+    }
+    if (out.length > 0) {
+      ASSRT_CACHE[cacheKey] = { at: Date.now(), out: out.slice() };
     }
     return out;
   } catch (e) {
