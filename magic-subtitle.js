@@ -5,10 +5,10 @@
 var WidgetMetadata = {
   id: "magic.subtitle",
   title: "迅雷字幕（Magic）",
-  version: "1.0.1",
+  version: "1.1.0",
   requiredVersion: "0.0.1",
   description:
-    "从迅雷字幕库按片名、季集匹配字幕，简中与双语优先。作者自维护明文版。",
+    "从迅雷字幕库按片名、季集匹配字幕，简中与双语优先；迅雷无结果时用 OpenSubtitles 兜底。作者自维护明文版。",
   author: "magic101203",
   site: "https://www.xunlei.com",
   globalParams: [
@@ -23,6 +23,17 @@ var WidgetMetadata = {
         { title: "双语优先", value: "bilingual" },
         { title: "繁体中文优先", value: "zh-Hant" },
         { title: "不区分语言", value: "all" },
+      ],
+    },
+    {
+      name: "backupSource",
+      title: "备用字幕源",
+      type: "enumeration",
+      description: "迅雷没有匹配字幕时，是否用 OpenSubtitles 兜底",
+      value: "on",
+      enumOptions: [
+        { title: "开启（推荐）", value: "on" },
+        { title: "关闭，只用迅雷", value: "off" },
       ],
     },
     {
@@ -47,6 +58,7 @@ var WidgetMetadata = {
 };
 
 var XUNLEI_API = "https://api-shoulei-ssl.xunlei.com/oracle/subtitle";
+var OPENSUBTITLES_API = "https://rest.opensubtitles.org/search";
 var SUPPORTED_EXTS = { srt: 1, ass: 1, ssa: 1, vtt: 1 };
 
 function textOf(value) {
@@ -160,6 +172,7 @@ function contextOf(params) {
     season: season,
     episode: episode,
     year: yearMatch ? yearMatch[0] : "",
+    imdbId: firstText(p.imdbId, p.imdb_id, p.imdb).replace(/^tt/i, ""),
     isTv:
       textOf(p.type || p.mediaType).toLowerCase() === "tv" ||
       season > 0 ||
@@ -313,6 +326,64 @@ async function fetchByKey(key) {
   }
 }
 
+// 备用源：OpenSubtitles。迅雷对国产剧/冷门片覆盖不全时兜底，
+/// 主要补外语片与剧集的中文（chi）字幕。按 IMDb ID 或原名+季集查询。
+async function fetchOpenSubtitles(ctx, langPref) {
+  var segments = [];
+  if (ctx.imdbId) segments.push("imdbid-" + ctx.imdbId);
+  else {
+    var q = ctx.originalTitle || ctx.title;
+    if (!q) return [];
+    segments.push("query-" + encodeURIComponent(q));
+  }
+  if (ctx.isTv && ctx.season) segments.push("season-" + ctx.season);
+  if (ctx.isTv && ctx.episode) segments.push("episode-" + ctx.episode);
+  segments.push("sublanguageid-chi");
+  var url = OPENSUBTITLES_API + "/" + segments.join("/");
+  try {
+    var response = await Widget.http.get(url, {
+      headers: {
+        "User-Agent": "TemporaryUserAgent",
+        "X-User-Agent": "TemporaryUserAgent",
+        Accept: "application/json",
+      },
+    });
+    var data = response && response.data != null ? response.data : response;
+    if (typeof data === "string") data = JSON.parse(data);
+    if (!Array.isArray(data)) return [];
+    var out = [];
+    for (var i = 0; i < data.length; i++) {
+      var item = data[i] || {};
+      var name = firstText(item.SubFileName, item.MovieReleaseName);
+      var ext = textOf(item.SubFormat).toLowerCase();
+      var dl = textOf(item.SubDownloadLink);
+      if (!name || !dl || !SUPPORTED_EXTS[ext]) continue;
+      // OpenSubtitles 的季集由接口按参数过滤，但仍校验文件名集数，防错集混入
+      if (ctx.isTv && ctx.episode) {
+        var ep = episodeOfName(name);
+        if (ep > 0 && ep !== ctx.episode) continue;
+      }
+      var lang = detectLanguage({ name: name, languages: "简体中文" });
+      var downloads = parseInt(item.SubDownloadsCnt, 10) || 0;
+      out.push({
+        _titleHit: true,
+        id: "opensubtitles-" + (textOf(item.IDSubtitleFile) || dl),
+        title: "\u3010OpenSubtitles\u00b7" + lang.label + "\u3011" + name,
+        lang: lang.code,
+        count: downloads,
+        url: dl,
+        // 备用源整体略低于迅雷同等结果，迅雷有就不抢
+        _rank:
+          scoreItem({ name: name, ext: ext, score: 0 }, ctx, lang, langPref) - 5,
+      });
+    }
+    return out;
+  } catch (e) {
+    console.warn("[magic.subtitle] OpenSubtitles 查询失败:", e && e.message);
+    return [];
+  }
+}
+
 async function loadSubtitle(params) {
   var p = params || {};
   var ctx = contextOf(p);
@@ -373,6 +444,41 @@ async function loadSubtitle(params) {
   if (results.some(function (r) { return r._titleHit; })) {
     results = results.filter(function (r) { return r._titleHit; });
   }
+
+  // 迅雷没有片名命中的结果（或电视剧没有正确集数）时，启用备用源兜底。
+  var hasGoodXunlei = results.some(function (r) {
+    if (!r._titleHit) return false;
+    if (!ctx.isTv || !ctx.episode) return true;
+    var ep = episodeOfName(r.title);
+    return ep === ctx.episode || ep === 0;
+  });
+  if (!hasGoodXunlei && firstText(p.backupSource) !== "off") {
+    var backup = await fetchOpenSubtitles(ctx, langPref);
+    var seenIds = {};
+    results.forEach(function (r) { seenIds[r.id] = 1; });
+    backup.forEach(function (r) {
+      if (!seenIds[r.id]) results.push(r);
+    });
+    // 备用源有结果时，丢掉迅雷的无关结果，避免列表被噪声占满
+    if (backup.length > 0) {
+      results = results.filter(function (r) { return r._titleHit; });
+    }
+  }
+
+  // 电视剧且一条正确集数都没有时，宁可返回空，也不要把别集字幕当匹配结果
+  // （如《鹊刀门传奇》迅雷只有第3集，播第23集时不应给出第3集字幕）。
+  if (ctx.isTv && ctx.episode) {
+    var hasCorrectEp = results.some(function (r) {
+      return episodeOfName(r.title) === ctx.episode;
+    });
+    if (!hasCorrectEp) {
+      results = results.filter(function (r) {
+        var ep = episodeOfName(r.title);
+        return ep === 0 || ep === ctx.episode;
+      });
+    }
+  }
+
   results.sort(function (a, b2) {
     return b2._rank - a._rank;
   });
