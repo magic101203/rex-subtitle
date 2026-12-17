@@ -5,7 +5,7 @@
 var WidgetMetadata = {
   id: "magic.subtitle",
   title: "迅雷字幕（Magic）",
-  version: "1.3.0",
+  version: "1.4.0",
   requiredVersion: "0.0.1",
   description:
     "从迅雷字幕库按片名、季集匹配字幕，简中与双语优先；迅雷无结果时用 OpenSubtitles 兜底。作者自维护明文版。",
@@ -114,7 +114,7 @@ function cleanFileName(name) {
 
 function stripEpisodeMarks(name) {
   return textOf(name)
-    .replace(/第\s*\d+\s*[季集话話期]/g, " ")
+    .replace(/第\s*[\d一二三四五六七八九十]+\s*[季集话話期]/g, " ")
     .replace(/\bS\d{1,2}E\d{1,3}\b/gi, " ")
     .replace(/\bEP?\s*\d{1,3}\b/gi, " ")
     .replace(/\s+/g, " ")
@@ -171,6 +171,14 @@ function contextOf(params) {
       episode = episode || parseInt(m[2], 10);
     }
   }
+  // Rex 没给季集时，从片名（如「庆余年第二季」）和文件名（如动漫「- 01」）里兜底识别。
+  if (!season) season = seasonOfName(fileName + " " + title);
+  if (
+    !episode &&
+    fileName &&
+    textOf(p.type || p.mediaType).toLowerCase() !== "movie"
+  )
+    episode = episodeOfName(fileName);
   var yearText = firstText(
     p.year,
     p.premiereDate,
@@ -187,6 +195,13 @@ function contextOf(params) {
     episode: episode,
     year: yearMatch ? yearMatch[0] : "",
     imdbId: firstText(p.imdbId, p.imdb_id, p.imdb).replace(/^tt/i, ""),
+    durationSec: (function () {
+      var d = parseFloat(firstText(p.duration, p.runtime, p.videoDuration));
+      if (!d || isNaN(d)) return 0;
+      if (d > 100000) return d / 1000; // 毫秒
+      if (d < 600) return d * 60; // 分钟（如 TMDB runtime）
+      return d;
+    })(),
     isTv:
       textOf(p.type || p.mediaType).toLowerCase() === "tv" ||
       season > 0 ||
@@ -224,7 +239,11 @@ function detectLanguage(item) {
     " " +
     textOf(item.simple_name)
   ).toLowerCase();
-  if (/双语|中英|bilingual|chs[&+]eng|eng[&+]chs/.test(hay))
+  if (
+    /双语|三语|中英|英中|简英|繁英|中日|日中|简日|繁日|bilingual|chs[&+](eng|jpn)|(eng|jpn)[&+]chs|cht[&+](eng|jpn)/.test(
+      hay,
+    )
+  )
     return { code: "zh-Hans", label: "双语", kind: "bilingual" };
   if (/繁|cht|zh[-_]?hant|big5|traditional/.test(hay))
     return { code: "zh-Hant", label: "繁中", kind: "zh-Hant" };
@@ -248,13 +267,43 @@ function normalizeForMatch(s) {
 }
 
 // 从字幕名里识别它对应的集数，识别不到返回 0。
+// 覆盖常见命名：S01E02、第2集、EP02，以及动漫字幕组的「- 01」「[01]」「【01】」「#01」。
 function episodeOfName(name) {
   var s = textOf(name);
   var m =
     s.match(/\bS\d{1,2}E(\d{1,3})\b/i) ||
     s.match(/第\s*(\d{1,3})\s*[集话話期]/) ||
-    s.match(/\bEP?\s*(\d{1,3})\b/i);
+    s.match(/\bEP?\s*(\d{1,3})\b/i) ||
+    s.match(/(?:^|[^\d])(\d{1,3})\s*[集话話期](?!\d)/) ||
+    s.match(/[\[【(（]\s*(\d{1,3})(?:v\d)?\s*[\]】)）]/i) ||
+    s.match(/\s-\s*(\d{1,3})(?:v\d)?(?=$|[\s\[【(（._])/i) ||
+    s.match(/#\s*(\d{1,3})(?!\d)/);
   return m ? parseInt(m[1], 10) : 0;
+}
+
+var CN_NUMBERS = {
+  一: 1,
+  二: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+  十: 10,
+};
+
+// 从名称里识别季数：S02、Season 2、第二季、第2季。识别不到返回 0。
+function seasonOfName(name) {
+  var s = textOf(name);
+  var m =
+    s.match(/\bS(\d{1,2})E\d{1,3}\b/i) ||
+    s.match(/\bSeason\s*(\d{1,2})\b/i) ||
+    s.match(/第\s*(\d{1,2})\s*季/);
+  if (m) return parseInt(m[1], 10);
+  var cn = s.match(/第\s*([一二三四五六七八九十])\s*季/);
+  return cn ? CN_NUMBERS[cn[1]] || 0 : 0;
 }
 
 function scoreItem(item, ctx, lang, langPref) {
@@ -278,8 +327,8 @@ function scoreItem(item, ctx, lang, langPref) {
   var originalNorm = normalizeForMatch(ctx.originalTitle);
   var titleHit = titleNorm && nameNorm.indexOf(titleNorm) !== -1;
   var originalHit = originalNorm && nameNorm.indexOf(originalNorm) !== -1;
-  if (titleHit) score += 40;
-  if (originalHit) score += 40;
+  if (titleHit && originalHit) score += 50; // 中英名都命中不重复计满分
+  else if (titleHit || originalHit) score += 40;
   // 迅雷按名称模糊查询会混入无关影片；片名和原名都不命中的大幅降权，
   // 避免只因语言/集数对上就排到前面（实测《生万物》曾混入无关动画字幕）。
   if ((titleNorm || originalNorm) && !titleHit && !originalHit) score -= 70;
@@ -293,14 +342,29 @@ function scoreItem(item, ctx, lang, langPref) {
     var ep = episodeOfName(item.name);
     if (ep === ctx.episode) score += 45;
     else if (ep > 0) score -= 60; // 明确是别的集数，大幅降权
-    var seasonMatch = textOf(item.name).match(/\bS(\d{1,2})E\d{1,3}\b/i);
-    if (seasonMatch && ctx.season) {
-      var itemSeason = parseInt(seasonMatch[1], 10);
+    var itemSeason = seasonOfName(item.name);
+    if (itemSeason && ctx.season) {
       if (itemSeason === ctx.season) score += 25;
       else score -= 60; // 明确是别的季，大幅降权
     } else if (ctx.season > 1 && ep === ctx.episode) {
       score -= 15; // 无季标记的“第N集”多半是第一季，第二季起先降一点
     }
+  }
+
+  // 片源标签：带 WEB/Netflix/BluRay 等来源的字幕时间轴通常与流媒体片源对齐，
+  // 无来源标记的通用字幕常是电视播出版，差几十秒（如《信号》第1集差约38秒）。
+  var nameText = textOf(item.name);
+  if (/netflix|web-?dl|webrip|bluray|blu-ray|atvp|amzn|hmax|dsnp/i.test(nameText))
+    score += 12;
+  else if (/hdtv|hdrip|dvdrip|tvrip/i.test(nameText)) score += 2;
+  // Rex 若传了视频时长，按字幕时长接近程度加分，版本对齐最可靠
+  var itemDur = parseFloat(item.duration);
+  if (ctx.durationSec && itemDur > 0) {
+    var diff = Math.abs(itemDur / 1000 - ctx.durationSec);
+    if (diff <= 5) score += 40;
+    else if (diff <= 20) score += 25;
+    else if (diff <= 60) score += 8;
+    else if (diff > 180) score -= 30;
   }
 
   var ext = textOf(item.ext).toLowerCase().replace(/^\./, "");

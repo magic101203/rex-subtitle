@@ -149,6 +149,22 @@ vm.runInContext(
   console.log("压缩包选集:", picked);
   assert.strictEqual(picked, "Season 1/E02.chs.srt");
 
+  // v1.4.0：动漫集数命名与中文季数识别
+  assert.strictEqual(
+    sandbox.episodeOfName("[字幕组] 葬送的芙莉莲 - 01 [1080p].ass"),
+    1,
+  );
+  assert.strictEqual(sandbox.episodeOfName("某番 [12v2].ass"), 12);
+  assert.strictEqual(sandbox.episodeOfName("某番【03】简中.ass"), 3);
+  assert.strictEqual(sandbox.episodeOfName("电影 [2024] [1080p].srt"), 0);
+  assert.strictEqual(sandbox.episodeOfName("某番 - 01-12 合集.ass"), 0);
+  assert.strictEqual(sandbox.seasonOfName("庆余年第二季 第1集.srt"), 2);
+  assert.strictEqual(sandbox.seasonOfName("Show Season 3 E01.srt"), 3);
+  assert.strictEqual(
+    sandbox.detectLanguage({ name: "某番 简日.ass", languages: [] }).kind,
+    "bilingual",
+  );
+
   console.log("全部测试通过");
 })().catch((e) => {
   console.error(e);
