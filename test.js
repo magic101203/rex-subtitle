@@ -172,8 +172,17 @@ vm.runInContext(
     sandbox.WidgetMetadata.modules[0].functionName,
     "loadSubtitle",
   );
-  // v1.5.2：版本、默认特效优先、射手 Token 参数
-  assert.strictEqual(sandbox.WidgetMetadata.version, "1.5.2");
+  // v1.6.0：版本、默认特效优先、射手 Token 与样式代理参数
+  assert.strictEqual(sandbox.WidgetMetadata.version, "1.6.0");
+  const gp = Object.fromEntries(
+    sandbox.WidgetMetadata.globalParams.map((x) => [x.name, x]),
+  );
+  assert.strictEqual(gp.styleProxy.value, "on");
+  assert.strictEqual(gp.subColor.value, "white");
+  assert.strictEqual(gp.subBg.value, "outline");
+  assert.strictEqual(gp.subBold.value, "1");
+  assert.strictEqual(gp.subSize.value, "m");
+  assert.ok(gp.styleProxyBase.value.includes("/api/style"));
   const styleParam = sandbox.WidgetMetadata.globalParams.find(
     (p) => p.name === "subtitleStyle",
   );
@@ -190,6 +199,7 @@ vm.runInContext(
     episode: 2,
     langPref: "zh-Hans",
     subtitleStyle: "any", // 旧排序逻辑回归测试固定为不限风格
+    styleProxy: "off", // 旧断言查原 url 后缀，关闭样式代理
     maxResults: "20",
   });
 
@@ -244,7 +254,7 @@ vm.runInContext(
     "bilingual",
   );
 
-  // v1.5.2：无 Token 时跳过射手源（不发请求、结果无射手网）
+  // v1.6.0：无 Token 时跳过射手源（不发请求、结果无射手网）
   const assrtCallsBefore = requestedUrls.filter((u) =>
     u.includes("api.assrt.net"),
   ).length;
@@ -254,7 +264,7 @@ vm.runInContext(
     "无 Token 结果不应含射手网",
   );
 
-  // v1.5.2：有 Token 时射手特效字幕排前，且从 filelist 挑中正确集数简中 ass
+  // v1.6.0：有 Token 时射手特效字幕排前，且从 filelist 挑中正确集数简中 ass
   const assrtResults = await sandbox.loadSubtitle({
     seriesName: "生万物",
     type: "tv",
@@ -262,6 +272,7 @@ vm.runInContext(
     episode: 2,
     langPref: "zh-Hans",
     assrtToken: "testtoken1234567890testtoken1234",
+    styleProxy: "off",
     maxResults: "20",
   });
   console.log("射手源第一条:", assrtResults[0].title, assrtResults[0].url);
@@ -279,7 +290,7 @@ vm.runInContext(
     "同一射手 id 只应取一次详情",
   );
 
-  // v1.5.2：OpenSubtitles 并行搜索——迅雷已有好结果时 OS 结果仍参与排序
+  // v1.6.0：OpenSubtitles 并行搜索——迅雷已有好结果时 OS 结果仍参与排序
   openSubtitlesSample = [
     {
       IDSubtitleFile: "999",
@@ -297,6 +308,7 @@ vm.runInContext(
     episode: 2,
     langPref: "zh-Hans",
     subtitleStyle: "any",
+    styleProxy: "off",
     maxResults: "20",
   });
   openSubtitlesSample = [];
@@ -309,6 +321,142 @@ vm.runInContext(
     parallelResults[0].title.includes("OpenSubtitles"),
     "同等质量 OpenSubtitles 应排在迅雷兜底结果之前",
   );
+
+  // v1.6.0：样式代理包装 URL（默认开启，含样式参数与标题标记）
+  const styledResults = await sandbox.loadSubtitle({
+    seriesName: "生万物",
+    type: "tv",
+    season: 1,
+    episode: 2,
+    langPref: "zh-Hans",
+    subtitleStyle: "any",
+    subColor: "yellow",
+    subBg: "box",
+    subBold: "0",
+    subSize: "l",
+    maxResults: "20",
+  });
+  assert.ok(
+    styledResults[0].url.startsWith(
+      "https://rex-subtitle-style.vercel.app/api/style?u=",
+    ),
+    "默认应包样式代理 URL",
+  );
+  assert.ok(styledResults[0].url.includes("color=yellow"));
+  assert.ok(styledResults[0].url.includes("bg=box"));
+  assert.ok(styledResults[0].url.includes("bold=0"));
+  assert.ok(styledResults[0].url.includes("size=l"));
+  assert.ok(
+    decodeURIComponent(styledResults[0].url).includes("a.srt"),
+    "代理 u 参数应为原字幕地址",
+  );
+  assert.ok(styledResults[0].title.includes("·样式】"), "标题应标样式");
+
+  // v1.6.0：压缩包 URL 不包代理，普通字幕照常包
+  openSubtitlesSample = [
+    {
+      IDSubtitleFile: "1000",
+      SubFileName: "生万物.S01E02.简体中文.srt",
+      MovieReleaseName: "生万物 S01E02",
+      SubFormat: "srt", // 下载链接是 zip 包（OpenSubtitles 常见）
+      SubDownloadLink: "https://opensubtitles.example/pack.zip",
+      SubDownloadsCnt: "10",
+    },
+  ];
+  const zipResults = await sandbox.loadSubtitle({
+    seriesName: "生万物",
+    type: "tv",
+    season: 1,
+    episode: 2,
+    langPref: "zh-Hans",
+    subtitleStyle: "any",
+    maxResults: "20",
+  });
+  openSubtitlesSample = [];
+  const zipItem = zipResults.find((r) => r.url.includes("pack.zip"));
+  assert.ok(zipItem, "zip 下载链接结果应存在");
+  assert.strictEqual(
+    zipItem.url,
+    "https://opensubtitles.example/pack.zip",
+    "zip 不应包样式代理",
+  );
+  assert.ok(
+    zipResults.some((r) => r.url.includes("/api/style?u=")),
+    "非压缩包结果应包样式代理",
+  );
+
+  // v1.6.0：样式代理纯函数
+  const { transformSubtitle, isPrivateHost } = require("./api/style.js");
+  const assSample = [
+    "[Script Info]",
+    "Title: test",
+    "PlayResX: 1920",
+    "PlayResY: 1080",
+    "",
+    "[V4+ Styles]",
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+    "Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,20,20,40,1",
+    "Style: Sign,Arial,36,&H0000FF00,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,8,20,20,40,1",
+    "",
+    "[Events]",
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\pos(960,900)}你好，世界",
+  ].join("\n");
+  const styledAss = transformSubtitle(assSample, {
+    color: "yellow",
+    bg: "box",
+    bold: "1",
+    size: "l",
+  });
+  assert.ok(styledAss.includes("&H0000FFFF"), "ASS 应改黄色");
+  assert.ok(styledAss.includes(",3,1,0,2,20,20,40,1"), "box 应 BorderStyle=3");
+  assert.ok(styledAss.includes("&H80000000"), "box 背景应半透明黑");
+  assert.ok(/Style: Default,Arial,57\.6,/.test(styledAss), "字号应按 1.2 缩放");
+  assert.ok(styledAss.includes("\\pos(960,900)"), "特效定位应保留");
+  const plainAss = transformSubtitle(assSample, {
+    color: "cyan",
+    bg: "none",
+    bold: "0",
+    size: "m",
+  });
+  assert.ok(plainAss.includes("&H00FFFF00"), "ASS 应改青色");
+  assert.ok(/,0,0,0,0,100,100,0,0,1,0,0,2,/.test(plainAss), "none 应无描边不加粗");
+
+  const srtSample = [
+    "1",
+    "00:00:01,000 --> 00:00:03,500",
+    "<b>你好</b>",
+    "第二行",
+    "",
+    "2",
+    "00:01:02,250 --> 00:01:04,000",
+    "再见",
+    "",
+  ].join("\n");
+  const srtAss = transformSubtitle(srtSample, {
+    color: "pink",
+    bg: "outline",
+    bold: "1",
+    size: "xl",
+  });
+  assert.ok(srtAss.includes("[V4+ Styles]"), "SRT 应转 ASS 样式段");
+  assert.ok(srtAss.includes("&H00B469FF"), "SRT 转 ASS 应含粉色");
+  assert.ok(srtAss.includes(",78,"), "xl 字号应为 78");
+  assert.ok(
+    srtAss.includes("Dialogue: 0,0:00:01.00,0:00:03.50,Default,,0,0,0,,你好\\N第二行"),
+    "SRT 时间轴/多行/去标签应正确",
+  );
+  assert.ok(srtAss.includes("0:01:02.25"), "SRT 分钟时间轴应正确");
+
+  const vttAss = transformSubtitle(
+    "WEBVTT\n\n00:01.000 --> 00:02.000\nhello\n",
+    { color: "green", bg: "outline", bold: "1", size: "s" },
+  );
+  assert.ok(vttAss.includes("&H0000FF00") && vttAss.includes("hello"));
+
+  assert.ok(isPrivateHost("localhost") && isPrivateHost("192.168.1.1"));
+  assert.ok(isPrivateHost("172.20.0.1") && isPrivateHost("::1"));
+  assert.ok(!isPrivateHost("assrt.net") && !isPrivateHost("8.8.8.8"));
 
   console.log("全部测试通过");
 })().catch((e) => {
