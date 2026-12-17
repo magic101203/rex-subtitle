@@ -63,6 +63,22 @@ function defaultStyleLine(opts, fontSize) {
   );
 }
 
+// 去掉对白行里的内联样式覆盖标签（颜色/透明度/加粗/字号/字体），
+// 否则它们会盖过 Styles 段里改好的颜色等设置；定位/移动/淡入淡出等特效保留。
+function stripInlineStyleOverrides(line) {
+  return line.replace(/\{([^}]*)\}/g, function (whole, inner) {
+    var kept = inner
+      .replace(/\\[1-4]c&H[0-9A-Fa-f]+&?/g, "")
+      .replace(/\\c&H[0-9A-Fa-f]+&?/g, "")
+      .replace(/\\[1-4]a&H[0-9A-Fa-f]+&?/g, "")
+      .replace(/\\alpha&H[0-9A-Fa-f]+&?/g, "")
+      .replace(/\\b[01](?![0-9])/g, "")
+      .replace(/\\fs[0-9.]+/g, "")
+      .replace(/\\fn[^\\}]+/g, "");
+    return kept.trim() ? "{" + kept + "}" : "";
+  });
+}
+
 function transformAss(text, opts) {
   var values = styleValues(opts);
   var scale = SIZE_SCALE[opts.size];
@@ -116,6 +132,10 @@ function transformAss(text, opts) {
         }
       }
       out.push("Style: " + parts.map(function (p) { return p.trim(); }).join(","));
+      continue;
+    }
+    if (/^\s*Dialogue\s*:/i.test(line)) {
+      out.push(stripInlineStyleOverrides(line));
       continue;
     }
     out.push(line);
