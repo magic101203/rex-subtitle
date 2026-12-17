@@ -1,0 +1,392 @@
+// Magic 迅雷字幕模块（Rex / Forward 明文版）
+// 数据来源：迅雷字幕库公开查询接口，按片名 / 文件名匹配，中文优先。
+// 本文件为明文源码，可自行修改后重新导入 Rex 维护。
+
+var WidgetMetadata = {
+  id: "magic.subtitle",
+  title: "迅雷字幕（Magic）",
+  version: "1.0.0",
+  requiredVersion: "0.0.1",
+  description:
+    "从迅雷字幕库按片名、季集匹配字幕，简中与双语优先。作者自维护明文版。",
+  author: "magic101203",
+  site: "https://www.xunlei.com",
+  globalParams: [
+    {
+      name: "langPref",
+      title: "语言偏好",
+      type: "enumeration",
+      description: "字幕排序时优先的语言",
+      value: "zh-Hans",
+      enumOptions: [
+        { title: "简体中文优先", value: "zh-Hans" },
+        { title: "双语优先", value: "bilingual" },
+        { title: "繁体中文优先", value: "zh-Hant" },
+        { title: "不区分语言", value: "all" },
+      ],
+    },
+    {
+      name: "maxResults",
+      title: "最多返回条数",
+      type: "count",
+      description: "字幕候选列表的最大条数",
+      value: "20",
+    },
+  ],
+  modules: [
+    {
+      id: "loadSubtitle",
+      title: "迅雷字幕",
+      description: "按当前影片信息从迅雷字幕库匹配字幕",
+      functionName: "loadSubtitle",
+      type: "subtitle",
+      cacheDuration: 3600,
+      params: [],
+    },
+  ],
+};
+
+var XUNLEI_API = "https://api-shoulei-ssl.xunlei.com/oracle/subtitle";
+var SUPPORTED_EXTS = { srt: 1, ass: 1, ssa: 1, vtt: 1 };
+
+function textOf(value) {
+  if (value == null) return "";
+  if (Array.isArray(value)) {
+    return value.map(textOf).filter(Boolean).join(" ");
+  }
+  return String(value).trim();
+}
+
+function firstText() {
+  for (var i = 0; i < arguments.length; i++) {
+    var t = textOf(arguments[i]);
+    if (t) return t;
+  }
+  return "";
+}
+
+function pad2(n) {
+  var s = String(n);
+  return s.length < 2 ? "0" + s : s;
+}
+
+// 去掉文件名里的扩展名与常见片源标签，保留片名与季集信息用于匹配。
+function cleanFileName(name) {
+  return textOf(name)
+    .replace(
+      /\.(mkv|mp4|avi|mov|wmv|flv|webm|m4v|ts|m2ts|rmvb|srt|ass|ssa|vtt)$/i,
+      "",
+    )
+    .replace(/[._]+/g, " ")
+    .replace(
+      /\b(2160p|1080p|720p|480p|4k|uhd|hdr10\+?|hdr|dv|dolby\s*vision|bluray|blu-ray|bdrip|brrip|web-?dl|webrip|hdtv|dvdrip|x264|x265|h\.?264|h\.?265|hevc|avc|aac|ac3|dts|truehd|atmos|remux|proper|repack|extended|uncut)\b/gi,
+      " ",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function stripEpisodeMarks(name) {
+  return textOf(name)
+    .replace(/第\s*\d+\s*[季集话話期]/g, " ")
+    .replace(/\bS\d{1,2}E\d{1,3}\b/gi, " ")
+    .replace(/\bEP?\s*\d{1,3}\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function fileNameFromUrl(url) {
+  var s = textOf(url);
+  if (!/^https?:\/\//i.test(s)) return "";
+  try {
+    var path = s.split("?")[0].split("#")[0];
+    var last = path.substring(path.lastIndexOf("/") + 1);
+    var decoded = decodeURIComponent(last);
+    return /\.(mkv|mp4|avi|mov|wmv|flv|webm|m4v|ts|m2ts|rmvb)$/i.test(decoded)
+      ? decoded
+      : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+function contextOf(params) {
+  var p = params || {};
+  var fileName = firstText(
+    p.fileName,
+    p.filename,
+    p.file_name,
+    fileNameFromUrl(p.videoUrl),
+    fileNameFromUrl(p.link),
+    fileNameFromUrl(p.url),
+  );
+  var title = firstText(
+    p.seriesName,
+    p.title,
+    p.mediaTitle,
+    p.name,
+    p.episodeName,
+    p.searchKey,
+    p.keyword,
+    p.query,
+  );
+  if (!title && fileName) title = stripEpisodeMarks(cleanFileName(fileName));
+  var originalTitle = firstText(
+    p.originalTitle,
+    p.originalName,
+    p.englishTitle,
+  );
+  var season = parseInt(p.season, 10) || 0;
+  var episode = parseInt(p.episode, 10) || 0;
+  if (!season || !episode) {
+    var m = (fileName + " " + title).match(/\bS(\d{1,2})E(\d{1,3})\b/i);
+    if (m) {
+      season = season || parseInt(m[1], 10);
+      episode = episode || parseInt(m[2], 10);
+    }
+  }
+  var yearText = firstText(
+    p.year,
+    p.premiereDate,
+    p.airDate,
+    p.releaseDate,
+    p.firstAirDate,
+  );
+  var yearMatch = yearText.match(/(19|20)\d{2}/);
+  return {
+    title: stripEpisodeMarks(title),
+    originalTitle: stripEpisodeMarks(originalTitle),
+    fileName: fileName,
+    season: season,
+    episode: episode,
+    year: yearMatch ? yearMatch[0] : "",
+    isTv:
+      textOf(p.type || p.mediaType).toLowerCase() === "tv" ||
+      season > 0 ||
+      episode > 0,
+  };
+}
+
+// 生成一组由精确到宽泛的查询词：文件名最准，其次片名+季集、片名+年份、纯片名。
+function buildSearchKeys(ctx) {
+  var keys = [];
+  function add(v) {
+    var t = textOf(v).replace(/\s+/g, " ").trim();
+    if (t.length >= 2 && keys.indexOf(t) === -1) keys.push(t);
+  }
+  if (ctx.fileName) add(cleanFileName(ctx.fileName));
+  var titles = [ctx.title, ctx.originalTitle].filter(Boolean);
+  for (var i = 0; i < titles.length; i++) {
+    var t = titles[i];
+    if (ctx.isTv && ctx.episode) {
+      if (ctx.season)
+        add(t + " S" + pad2(ctx.season) + "E" + pad2(ctx.episode));
+      add(t + " 第" + ctx.episode + "集");
+    }
+    if (ctx.year) add(t + " " + ctx.year);
+    add(t);
+  }
+  return keys.slice(0, 4);
+}
+
+function detectLanguage(item) {
+  var hay = (
+    textOf(item.languages) +
+    " " +
+    textOf(item.name) +
+    " " +
+    textOf(item.simple_name)
+  ).toLowerCase();
+  if (/双语|中英|bilingual|chs[&+]eng|eng[&+]chs/.test(hay))
+    return { code: "zh-Hans", label: "双语", kind: "bilingual" };
+  if (/繁|cht|zh[-_]?hant|big5|traditional/.test(hay))
+    return { code: "zh-Hant", label: "繁中", kind: "zh-Hant" };
+  if (/简|chs|zh[-_]?hans|simplified|中文|chinese|\bzh\b|\bsc\b/.test(hay))
+    return { code: "zh-Hans", label: "简中", kind: "zh-Hans" };
+  if (/英文|english|\beng\b|\ben\b/.test(hay))
+    return { code: "en", label: "英文", kind: "en" };
+  if (/日文|japanese|\bjpn\b|\bja\b/.test(hay))
+    return { code: "ja", label: "日文", kind: "ja" };
+  if (/韩文|korean|\bkor\b|\bko\b/.test(hay))
+    return { code: "ko", label: "韩文", kind: "ko" };
+  if (/[\u4e00-\u9fff]/.test(hay))
+    return { code: "zh-Hans", label: "中文", kind: "zh-Hans" };
+  return { code: "und", label: "字幕", kind: "und" };
+}
+
+function normalizeForMatch(s) {
+  return textOf(s)
+    .toLowerCase()
+    .replace(/[\s._\-·:：,，'"“”‘’()（）[\]]/g, "");
+}
+
+// 从字幕名里识别它对应的集数，识别不到返回 0。
+function episodeOfName(name) {
+  var s = textOf(name);
+  var m =
+    s.match(/\bS\d{1,2}E(\d{1,3})\b/i) ||
+    s.match(/第\s*(\d{1,3})\s*[集话話期]/) ||
+    s.match(/\bEP?\s*(\d{1,3})\b/i);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+function scoreItem(item, ctx, lang, langPref) {
+  var score = 0;
+  var apiScore = parseFloat(item.score);
+  if (!isNaN(apiScore)) score += Math.min(Math.max(apiScore, 0), 20); // 迅雷评分只作参考，不能压过语言与集数匹配
+
+  var prefOrder = {
+    "zh-Hans": { "zh-Hans": 80, bilingual: 70, "zh-Hant": 40, en: 10, und: 5 },
+    bilingual: { bilingual: 80, "zh-Hans": 65, "zh-Hant": 35, en: 10, und: 5 },
+    "zh-Hant": { "zh-Hant": 80, bilingual: 55, "zh-Hans": 40, en: 10, und: 5 },
+    all: { "zh-Hans": 25, bilingual: 25, "zh-Hant": 25, en: 20, und: 5 },
+  };
+  var table = prefOrder[langPref] || prefOrder["zh-Hans"];
+  score += table[lang.kind] || 0;
+
+  var nameNorm = normalizeForMatch(item.name);
+  var titleNorm = normalizeForMatch(ctx.title);
+  var originalNorm = normalizeForMatch(ctx.originalTitle);
+  if (titleNorm && nameNorm.indexOf(titleNorm) !== -1) score += 40;
+  if (originalNorm && nameNorm.indexOf(originalNorm) !== -1) score += 40;
+  if (ctx.year && textOf(item.name).indexOf(ctx.year) !== -1) score += 8;
+
+  if (ctx.isTv && ctx.episode) {
+    var ep = episodeOfName(item.name);
+    if (ep === ctx.episode) score += 45;
+    else if (ep > 0) score -= 60; // 明确是别的集数，大幅降权
+  }
+
+  var ext = textOf(item.ext).toLowerCase().replace(/^\./, "");
+  if (ext === "ass" || ext === "ssa") score += 4;
+  else if (ext === "srt") score += 3;
+  return score;
+}
+
+function parseResponseData(data) {
+  var obj = data;
+  if (typeof obj === "string") {
+    try {
+      obj = JSON.parse(obj);
+    } catch (e) {
+      return [];
+    }
+  }
+  if (!obj || typeof obj !== "object") return [];
+  if (obj.code != null && Number(obj.code) !== 0) return [];
+  return Array.isArray(obj.data) ? obj.data : [];
+}
+
+async function fetchByKey(key) {
+  var url = XUNLEI_API + "?gcid=&cid=&name=" + encodeURIComponent(key);
+  try {
+    var response = await Widget.http.get(url, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+        Accept: "application/json, text/plain, */*",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.6",
+        Referer: "https://sl-m-ssl.xunlei.com/",
+      },
+    });
+    return parseResponseData(
+      response && response.data != null ? response.data : response,
+    );
+  } catch (e) {
+    console.warn("[magic.subtitle] 迅雷查询失败:", key, e && e.message);
+    return [];
+  }
+}
+
+async function loadSubtitle(params) {
+  var p = params || {};
+  var ctx = contextOf(p);
+  var keys = buildSearchKeys(ctx);
+  if (keys.length === 0) return [];
+
+  var langPref = firstText(p.langPref) || "zh-Hans";
+  var maxResults = parseInt(p.maxResults, 10) || 20;
+  if (maxResults < 1) maxResults = 20;
+  if (maxResults > 50) maxResults = 50;
+
+  var batches = await Promise.all(keys.map(fetchByKey));
+  var seen = {};
+  var results = [];
+
+  for (var b = 0; b < batches.length; b++) {
+    var items = batches[b] || [];
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i] || {};
+      var url = textOf(item.url);
+      var ext = textOf(item.ext).toLowerCase().replace(/^\./, "");
+      if (!ext && url) {
+        var extMatch = url.split("?")[0].match(/\.([a-z0-9]+)$/i);
+        ext = extMatch ? extMatch[1].toLowerCase() : "";
+      }
+      if (!url || !SUPPORTED_EXTS[ext]) continue;
+      if (/^http:\/\/subtitle\.v\.geilijiasu\.com\//i.test(url)) {
+        url = url.replace(/^http:/i, "https:");
+      }
+      var dedupeKey = textOf(item.cid) + "|" + textOf(item.gcid) + "|" + url;
+      if (seen[dedupeKey]) continue;
+      seen[dedupeKey] = 1;
+
+      var lang = detectLanguage(item);
+      var name = firstText(item.name, item.simple_name, "迅雷字幕");
+      var apiScore = parseFloat(item.score);
+      results.push({
+        id: "xunlei-" + (textOf(item.cid) || textOf(item.gcid) || dedupeKey),
+        title: "\u3010\u8fc5\u96f7\u00b7" + lang.label + "\u3011" + name,
+        lang: lang.code,
+        count: isNaN(apiScore) ? 0 : Math.max(0, Math.round(apiScore)),
+        url: url,
+        _rank: scoreItem(item, ctx, lang, langPref),
+      });
+    }
+  }
+
+  results.sort(function (a, b2) {
+    return b2._rank - a._rank;
+  });
+  return results.slice(0, maxResults).map(function (r) {
+    return {
+      id: r.id,
+      title: r.title,
+      lang: r.lang,
+      count: r.count,
+      url: r.url,
+    };
+  });
+}
+
+// 若字幕为压缩包，按季/集与语言从包内挑最合适的文件。
+async function resolveSubtitleArchive(params) {
+  var p = params || {};
+  var files = [];
+  try {
+    files = JSON.parse(p.subtitleFiles || p.files || "[]");
+  } catch (e) {
+    files = [];
+  }
+  if (!Array.isArray(files) || files.length === 0) return null;
+
+  var ctx = contextOf(p);
+  var best = null;
+  var bestScore = -Infinity;
+  for (var i = 0; i < files.length; i++) {
+    var file = files[i] || {};
+    var name = firstText(file.name, file.path);
+    var lang = detectLanguage({ name: name, languages: "" });
+    var score = scoreItem(
+      { name: name, ext: file.extension || "", score: 0 },
+      ctx,
+      lang,
+      firstText(p.langPref) || "zh-Hans",
+    );
+    if (score > bestScore) {
+      bestScore = score;
+      best = file;
+    }
+  }
+  return best ? best.path : null;
+}
