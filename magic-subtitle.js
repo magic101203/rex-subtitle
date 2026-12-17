@@ -5,7 +5,7 @@
 var WidgetMetadata = {
   id: "magic.subtitle",
   title: "迅雷字幕（Magic）",
-  version: "1.0.0",
+  version: "1.0.1",
   requiredVersion: "0.0.1",
   description:
     "从迅雷字幕库按片名、季集匹配字幕，简中与双语优先。作者自维护明文版。",
@@ -244,17 +244,32 @@ function scoreItem(item, ctx, lang, langPref) {
   var table = prefOrder[langPref] || prefOrder["zh-Hans"];
   score += table[lang.kind] || 0;
 
-  var nameNorm = normalizeForMatch(item.name);
+  var nameNorm = normalizeForMatch(
+    textOf(item.name) + " " + textOf(item.simple_name),
+  );
   var titleNorm = normalizeForMatch(ctx.title);
   var originalNorm = normalizeForMatch(ctx.originalTitle);
-  if (titleNorm && nameNorm.indexOf(titleNorm) !== -1) score += 40;
-  if (originalNorm && nameNorm.indexOf(originalNorm) !== -1) score += 40;
+  var titleHit = titleNorm && nameNorm.indexOf(titleNorm) !== -1;
+  var originalHit = originalNorm && nameNorm.indexOf(originalNorm) !== -1;
+  if (titleHit) score += 40;
+  if (originalHit) score += 40;
+  // 迅雷按名称模糊查询会混入无关影片；片名和原名都不命中的大幅降权，
+  // 避免只因语言/集数对上就排到前面（实测《生万物》曾混入无关动画字幕）。
+  if ((titleNorm || originalNorm) && !titleHit && !originalHit) score -= 70;
   if (ctx.year && textOf(item.name).indexOf(ctx.year) !== -1) score += 8;
 
   if (ctx.isTv && ctx.episode) {
     var ep = episodeOfName(item.name);
     if (ep === ctx.episode) score += 45;
     else if (ep > 0) score -= 60; // 明确是别的集数，大幅降权
+    var seasonMatch = textOf(item.name).match(/\bS(\d{1,2})E\d{1,3}\b/i);
+    if (seasonMatch && ctx.season) {
+      var itemSeason = parseInt(seasonMatch[1], 10);
+      if (itemSeason === ctx.season) score += 25;
+      else score -= 60; // 明确是别的季，大幅降权
+    } else if (ctx.season > 1 && ep === ctx.episode) {
+      score -= 15; // 无季标记的“第N集”多半是第一季，第二季起先降一点
+    }
   }
 
   var ext = textOf(item.ext).toLowerCase().replace(/^\./, "");
@@ -334,7 +349,15 @@ async function loadSubtitle(params) {
       var lang = detectLanguage(item);
       var name = firstText(item.name, item.simple_name, "迅雷字幕");
       var apiScore = parseFloat(item.score);
+      var nameNorm = normalizeForMatch(
+        textOf(item.name) + " " + textOf(item.simple_name),
+      );
+      var titleNorm = normalizeForMatch(ctx.title);
+      var originalNorm = normalizeForMatch(ctx.originalTitle);
       results.push({
+        _titleHit:
+          (titleNorm && nameNorm.indexOf(titleNorm) !== -1) ||
+          (originalNorm && nameNorm.indexOf(originalNorm) !== -1),
         id: "xunlei-" + (textOf(item.cid) || textOf(item.gcid) || dedupeKey),
         title: "\u3010\u8fc5\u96f7\u00b7" + lang.label + "\u3011" + name,
         lang: lang.code,
@@ -345,6 +368,11 @@ async function loadSubtitle(params) {
     }
   }
 
+  // 有片名命中的结果时，只保留命中的，滤掉迅雷模糊查询混入的无关字幕；
+  // 一条都没命中时保留全部（可能是英文名命名的正确字幕），靠排序兜底。
+  if (results.some(function (r) { return r._titleHit; })) {
+    results = results.filter(function (r) { return r._titleHit; });
+  }
   results.sort(function (a, b2) {
     return b2._rank - a._rank;
   });
