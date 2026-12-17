@@ -6,7 +6,7 @@
 var WidgetMetadata = {
   id: "magic.subtitle",
   title: "多源字幕（Magic）",
-  version: "1.5.0",
+  version: "1.5.1",
   requiredVersion: "0.0.1",
   description:
     "多源匹配字幕：射手网(伪)为主力（需填 Token），OpenSubtitles 并行搜索，迅雷兜底；简中与双语、特效 ASS 字幕优先。作者自维护明文版。",
@@ -501,7 +501,8 @@ async function fetchOpenSubtitles(ctx, langPref) {
 
 // 主力源：射手网(伪) assrt.net。中文字幕质量与特效 ASS 覆盖最好，
 // 但需要用户自备免费 Token（模块设置里填，代码里不写死）。
-// 接口限流约 20 次/分钟，查询词控制在 3 个以内，详情最多取 8 条。
+// 实测普通账号配额只有 5 次/分钟：查询词最多 2 个、详情最多 3 条，
+// 且详情顺序请求，避免一次搜索就把配额打满被限流。
 function parseAssrtSubs(data) {
   var obj = data;
   if (typeof obj === "string") {
@@ -617,7 +618,7 @@ async function fetchAssrt(ctx, langPref, token) {
       );
   }
   addQuery(ctx.title || ctx.originalTitle);
-  queries = queries.slice(0, 3);
+  queries = queries.slice(0, 2);
 
   try {
     var seenIds = {};
@@ -639,8 +640,17 @@ async function fetchAssrt(ctx, langPref, token) {
         var lang = assrtLanguage(sub, displayName);
         var vote = parseFloat(sub.vote_score);
         var guessExt = /ass|ssa/i.test(textOf(sub.subtype)) ? "ass" : "srt";
+        var nameNorm = normalizeForMatch(
+          displayName + " " + textOf(sub.videoname),
+        );
+        var titleNorm = normalizeForMatch(ctx.title);
+        var originalNorm = normalizeForMatch(ctx.originalTitle);
         candidates.push({
           sub: sub,
+          titleHit: !!(
+            (titleNorm && nameNorm.indexOf(titleNorm) !== -1) ||
+            (originalNorm && nameNorm.indexOf(originalNorm) !== -1)
+          ),
           id: id,
           displayName: displayName,
           lang: lang,
@@ -660,23 +670,30 @@ async function fetchAssrt(ctx, langPref, token) {
         });
       }
     }
+    // 射手搜索很模糊（搜《信号》能返回《王冠》），有片名命中的候选时
+    // 直接丢掉未命中的，省详情配额也不污染结果
+    var hitCandidates = candidates.filter(function (c) {
+      return c.titleHit;
+    });
+    if (hitCandidates.length > 0) candidates = hitCandidates;
     candidates.sort(function (a, b) {
       return b._rank - a._rank;
     });
-    candidates = candidates.slice(0, 8); // 详情请求上限，防限流
+    candidates = candidates.slice(0, 3); // 详情请求上限，防限流（配额5次/分钟）
 
-    var details = await Promise.all(
-      candidates.map(function (c) {
-        return assrtGet(
+    var details = [];
+    for (var di = 0; di < candidates.length; di++) {
+      details.push(
+        await assrtGet(
           "/detail?token=" +
             encodeURIComponent(token) +
             "&id=" +
-            encodeURIComponent(c.id),
+            encodeURIComponent(candidates[di].id),
         ).catch(function () {
           return [];
-        });
-      }),
-    );
+        }),
+      );
+    }
 
     var out = [];
     for (var d = 0; d < candidates.length; d++) {
@@ -707,8 +724,7 @@ async function fetchAssrt(ctx, langPref, token) {
       var isEffects =
         /特效/.test(fullName) || picked.ext === "ass" || picked.ext === "ssa";
       out.push({
-        // 射手按片名检索，视为片名命中；无关结果靠 scoreItem 降权排后
-        _titleHit: true,
+        _titleHit: cand.titleHit,
         id: "assrt-" + cand.id + (picked.fileName ? "-" + picked.fileName : ""),
         title:
           "\u3010\u5c04\u624b\u7f51\u00b7" +
