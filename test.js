@@ -172,17 +172,13 @@ vm.runInContext(
     sandbox.WidgetMetadata.modules[0].functionName,
     "loadSubtitle",
   );
-  // v1.6.0：版本、默认特效优先、射手 Token 与样式代理参数
-  assert.strictEqual(sandbox.WidgetMetadata.version, "1.6.0");
+  // v1.6.1：版本、默认特效优先、射手 Token 参数
+  assert.strictEqual(sandbox.WidgetMetadata.version, "1.6.1");
   const gp = Object.fromEntries(
     sandbox.WidgetMetadata.globalParams.map((x) => [x.name, x]),
   );
-  assert.strictEqual(gp.styleProxy.value, "on");
-  assert.strictEqual(gp.subColor.value, "white");
-  assert.strictEqual(gp.subBg.value, "outline");
-  assert.strictEqual(gp.subBold.value, "1");
-  assert.strictEqual(gp.subSize.value, "m");
-  assert.ok(gp.styleProxyBase.value.includes("/api/style"));
+  // v1.6.1 起移除样式代理设置（Rex 自带字幕外观调整）
+  assert.ok(!gp.styleProxy && !gp.subColor && !gp.styleProxyBase);
   const styleParam = sandbox.WidgetMetadata.globalParams.find(
     (p) => p.name === "subtitleStyle",
   );
@@ -254,7 +250,7 @@ vm.runInContext(
     "bilingual",
   );
 
-  // v1.6.0：无 Token 时跳过射手源（不发请求、结果无射手网）
+  // v1.6.1：无 Token 时跳过射手源（不发请求、结果无射手网）
   const assrtCallsBefore = requestedUrls.filter((u) =>
     u.includes("api.assrt.net"),
   ).length;
@@ -264,7 +260,7 @@ vm.runInContext(
     "无 Token 结果不应含射手网",
   );
 
-  // v1.6.0：有 Token 时射手特效字幕排前，且从 filelist 挑中正确集数简中 ass
+  // v1.6.1：有 Token 时射手特效字幕排前，且从 filelist 挑中正确集数简中 ass
   const assrtResults = await sandbox.loadSubtitle({
     seriesName: "生万物",
     type: "tv",
@@ -290,7 +286,7 @@ vm.runInContext(
     "同一射手 id 只应取一次详情",
   );
 
-  // v1.6.0：OpenSubtitles 并行搜索——迅雷已有好结果时 OS 结果仍参与排序
+  // v1.6.1：OpenSubtitles 并行搜索——迅雷已有好结果时 OS 结果仍参与排序
   openSubtitlesSample = [
     {
       IDSubtitleFile: "999",
@@ -322,37 +318,7 @@ vm.runInContext(
     "同等质量 OpenSubtitles 应排在迅雷兜底结果之前",
   );
 
-  // v1.6.0：样式代理包装 URL（默认开启，含样式参数与标题标记）
-  const styledResults = await sandbox.loadSubtitle({
-    seriesName: "生万物",
-    type: "tv",
-    season: 1,
-    episode: 2,
-    langPref: "zh-Hans",
-    subtitleStyle: "any",
-    subColor: "yellow",
-    subBg: "box",
-    subBold: "0",
-    subSize: "l",
-    maxResults: "20",
-  });
-  assert.ok(
-    styledResults[0].url.startsWith(
-      "https://rex-subtitle-style.vercel.app/api/style?u=",
-    ),
-    "默认应包样式代理 URL",
-  );
-  assert.ok(styledResults[0].url.includes("color=yellow"));
-  assert.ok(styledResults[0].url.includes("bg=box"));
-  assert.ok(styledResults[0].url.includes("bold=0"));
-  assert.ok(styledResults[0].url.includes("size=l"));
-  assert.ok(
-    decodeURIComponent(styledResults[0].url).includes("a.srt"),
-    "代理 u 参数应为原字幕地址",
-  );
-  assert.ok(styledResults[0].title.includes("·样式】"), "标题应标样式");
-
-  // v1.6.0：压缩包 URL 不包代理，普通字幕照常包
+  // 压缩包 URL 结果保留原样
   openSubtitlesSample = [
     {
       IDSubtitleFile: "1000",
@@ -380,12 +346,8 @@ vm.runInContext(
     "https://opensubtitles.example/pack.zip",
     "zip 不应包样式代理",
   );
-  assert.ok(
-    zipResults.some((r) => r.url.includes("/api/style?u=")),
-    "非压缩包结果应包样式代理",
-  );
 
-  // v1.6.0：样式代理纯函数
+  // v1.6.1：样式代理纯函数
   const { transformSubtitle, isPrivateHost } = require("./api/style.js");
   const assSample = [
     "[Script Info]",

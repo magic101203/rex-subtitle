@@ -6,10 +6,10 @@
 var WidgetMetadata = {
   id: "magic.subtitle",
   title: "多源字幕（Magic）",
-  version: "1.6.0",
+  version: "1.6.1",
   requiredVersion: "0.0.1",
   description:
-    "多源匹配字幕：射手网(伪)为主力（需填 Token），OpenSubtitles 并行搜索，迅雷兜底；简中与双语、特效 ASS 字幕优先。可通过样式代理调整字幕颜色、背景、粗细与字号。作者自维护明文版。",
+    "多源匹配字幕：射手网(伪)为主力（需填 Token），OpenSubtitles 并行搜索，迅雷兜底；简中与双语、特效 ASS 字幕优先。作者自维护明文版。",
   author: "magic101203",
   site: "https://assrt.net",
   globalParams: [
@@ -57,74 +57,6 @@ var WidgetMetadata = {
         { title: "开启（推荐）", value: "on" },
         { title: "关闭，不查 OpenSubtitles", value: "off" },
       ],
-    },
-    {
-      name: "styleProxy",
-      title: "字幕样式代理",
-      type: "enumeration",
-      description: "开启后字幕经样式代理转发，可调整颜色/背景/粗细/字号；关闭则返回原字幕地址",
-      value: "on",
-      enumOptions: [
-        { title: "开启（推荐）", value: "on" },
-        { title: "关闭，用原字幕", value: "off" },
-      ],
-    },
-    {
-      name: "subColor",
-      title: "字幕颜色",
-      type: "enumeration",
-      description: "样式代理生效时的字幕文字颜色",
-      value: "white",
-      enumOptions: [
-        { title: "白色", value: "white" },
-        { title: "黄色", value: "yellow" },
-        { title: "青色", value: "cyan" },
-        { title: "绿色", value: "green" },
-        { title: "粉色", value: "pink" },
-      ],
-    },
-    {
-      name: "subBg",
-      title: "字幕背景/描边",
-      type: "enumeration",
-      description: "黑色描边、半透明黑底，或无背景无描边",
-      value: "outline",
-      enumOptions: [
-        { title: "黑色描边", value: "outline" },
-        { title: "半透明黑底", value: "box" },
-        { title: "无", value: "none" },
-      ],
-    },
-    {
-      name: "subBold",
-      title: "字幕加粗",
-      type: "enumeration",
-      description: "样式代理生效时是否加粗字幕",
-      value: "1",
-      enumOptions: [
-        { title: "加粗", value: "1" },
-        { title: "正常", value: "0" },
-      ],
-    },
-    {
-      name: "subSize",
-      title: "字幕字号",
-      type: "enumeration",
-      description: "样式代理生效时的字号档位（中为原字号）",
-      value: "m",
-      enumOptions: [
-        { title: "小", value: "s" },
-        { title: "中", value: "m" },
-        { title: "大", value: "l" },
-        { title: "特大", value: "xl" },
-      ],
-    },
-    {
-      name: "styleProxyBase",
-      title: "样式代理地址",
-      type: "input",
-      description: "样式代理接口地址，可改成自己部署的地址；留空用默认",
-      value: "https://rex-subtitle-style.vercel.app/api/style",
     },
     {
       name: "maxResults",
@@ -951,43 +883,13 @@ async function loadSubtitle(params) {
     seenNames[key] = 1;
     return true;
   });
-  // 字幕样式代理：把下载地址包成代理 URL，代理改写颜色/背景/粗细/字号后
-  // 返回 ASS。压缩包不包（代理处理不了，留给 Rex 自己选集）。
-  var useStyleProxy = firstText(p.styleProxy) !== "off";
-  var styleBase =
-    firstText(p.styleProxyBase) ||
-    "https://rex-subtitle-style.vercel.app/api/style";
-  var styleQuery =
-    "&color=" +
-    encodeURIComponent(firstText(p.subColor) || "white") +
-    "&bg=" +
-    encodeURIComponent(firstText(p.subBg) || "outline") +
-    "&bold=" +
-    encodeURIComponent(firstText(p.subBold) || "1") +
-    "&size=" +
-    encodeURIComponent(firstText(p.subSize) || "m");
   return results.slice(0, maxResults).map(function (r) {
-    var url = r.url;
-    var title = r.title;
-    if (
-      useStyleProxy &&
-      /^https?:\/\//i.test(url) &&
-      !/\.(zip|rar|7z)(\?|$)/i.test(url)
-    ) {
-      url =
-        styleBase +
-        (styleBase.indexOf("?") === -1 ? "?" : "&") +
-        "u=" +
-        encodeURIComponent(url) +
-        styleQuery;
-      title = title.replace("】", "·样式】");
-    }
     return {
       id: r.id,
-      title: title,
+      title: r.title,
       lang: r.lang,
       count: r.count,
-      url: url,
+      url: r.url,
     };
   });
 }
