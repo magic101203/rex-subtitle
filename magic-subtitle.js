@@ -1,16 +1,17 @@
-// Magic 迅雷字幕模块（Rex / Forward 明文版）
-// 数据来源：迅雷字幕库公开查询接口，按片名 / 文件名匹配，中文优先。
+// Magic 多源字幕模块（Rex / Forward 明文版）
+// 数据来源：射手网(伪) assrt.net（主力，需自备 Token）+ OpenSubtitles（并行）
+// + 迅雷字幕库（兜底）。按片名 / 文件名 / 季集匹配，中文与特效字幕优先。
 // 本文件为明文源码，可自行修改后重新导入 Rex 维护。
 
 var WidgetMetadata = {
   id: "magic.subtitle",
-  title: "迅雷字幕（Magic）",
-  version: "1.4.0",
+  title: "多源字幕（Magic）",
+  version: "1.5.0",
   requiredVersion: "0.0.1",
   description:
-    "从迅雷字幕库按片名、季集匹配字幕，简中与双语优先；迅雷无结果时用 OpenSubtitles 兜底。作者自维护明文版。",
+    "多源匹配字幕：射手网(伪)为主力（需填 Token），OpenSubtitles 并行搜索，迅雷兜底；简中与双语、特效 ASS 字幕优先。作者自维护明文版。",
   author: "magic101203",
-  site: "https://www.xunlei.com",
+  site: "https://assrt.net",
   globalParams: [
     {
       name: "langPref",
@@ -29,8 +30,8 @@ var WidgetMetadata = {
       name: "subtitleStyle",
       title: "字幕风格",
       type: "enumeration",
-      description: "特效字幕指带字体/特效样式的 ASS 字幕，多为字幕组制作",
-      value: "any",
+      description: "特效字幕指带字体/特效样式的 ASS 字幕，多为字幕组制作；默认特效优先",
+      value: "effects",
       enumOptions: [
         { title: "不限", value: "any" },
         { title: "特效优先", value: "effects" },
@@ -39,14 +40,22 @@ var WidgetMetadata = {
       ],
     },
     {
+      name: "assrtToken",
+      title: "射手网 Token",
+      type: "input",
+      description:
+        "去 assrt.net 注册账号，在用户面板复制 32 位 API Token 填到这里；留空则跳过射手源，只用 OpenSubtitles 与迅雷",
+      value: "",
+    },
+    {
       name: "backupSource",
-      title: "备用字幕源",
+      title: "OpenSubtitles 并行搜索",
       type: "enumeration",
-      description: "迅雷没有匹配字幕时，是否用 OpenSubtitles 兜底",
+      description: "是否与射手网/迅雷同时搜索 OpenSubtitles 并一起排序",
       value: "on",
       enumOptions: [
         { title: "开启（推荐）", value: "on" },
-        { title: "关闭，只用迅雷", value: "off" },
+        { title: "关闭，不查 OpenSubtitles", value: "off" },
       ],
     },
     {
@@ -60,8 +69,8 @@ var WidgetMetadata = {
   modules: [
     {
       id: "loadSubtitle",
-      title: "迅雷字幕",
-      description: "按当前影片信息从迅雷字幕库匹配字幕",
+      title: "多源字幕",
+      description: "按当前影片信息从射手网、OpenSubtitles、迅雷匹配字幕",
       functionName: "loadSubtitle",
       type: "subtitle",
       cacheDuration: 3600,
@@ -72,7 +81,8 @@ var WidgetMetadata = {
 
 var XUNLEI_API = "https://api-shoulei-ssl.xunlei.com/oracle/subtitle";
 var OPENSUBTITLES_API = "https://rest.opensubtitles.org/search";
-var CURRENT_STYLE = "any"; // loadSubtitle 入口设置，供 scoreItem 读取
+var ASSRT_API = "https://api.assrt.net/v1/sub";
+var CURRENT_STYLE = "effects"; // loadSubtitle 入口设置，供 scoreItem 读取
 var SUPPORTED_EXTS = { srt: 1, ass: 1, ssa: 1, vtt: 1 };
 
 function textOf(value) {
@@ -420,7 +430,7 @@ async function fetchByKey(key) {
   }
 }
 
-// 备用源：OpenSubtitles。迅雷对国产剧/冷门片覆盖不全时兜底，
+// 并行源：OpenSubtitles。与射手网/迅雷同时查询、一起排序，
 /// 主要补外语片与剧集的中文（chi）字幕。按 IMDb ID 或原名+季集查询。
 async function fetchOpenSubtitles(ctx, langPref) {
   var segments = [];
@@ -473,14 +483,255 @@ async function fetchOpenSubtitles(ctx, langPref) {
         lang: lang.code,
         count: downloads,
         url: dl,
-        // 备用源整体略低于迅雷同等结果，迅雷有就不抢
-        _rank:
-          scoreItem({ name: name, ext: ext, score: 0 }, ctx, lang, langPref) - 5,
+        // 并行源不加惩罚，与其他源同等竞争；迅雷另有兜底降权
+        _rank: scoreItem(
+          { name: name, ext: ext, score: 0 },
+          ctx,
+          lang,
+          langPref,
+        ),
       });
     }
     return out;
   } catch (e) {
     console.warn("[magic.subtitle] OpenSubtitles 查询失败:", e && e.message);
+    return [];
+  }
+}
+
+// 主力源：射手网(伪) assrt.net。中文字幕质量与特效 ASS 覆盖最好，
+// 但需要用户自备免费 Token（模块设置里填，代码里不写死）。
+// 接口限流约 20 次/分钟，查询词控制在 3 个以内，详情最多取 8 条。
+function parseAssrtSubs(data) {
+  var obj = data;
+  if (typeof obj === "string") {
+    try {
+      obj = JSON.parse(obj);
+    } catch (e) {
+      return [];
+    }
+  }
+  if (!obj || typeof obj !== "object") return [];
+  var sub = obj.result && obj.result.sub;
+  if (sub && Array.isArray(sub.subs)) return sub.subs;
+  if (Array.isArray(obj.result && obj.result.subs)) return obj.result.subs;
+  return [];
+}
+
+function assrtDisplayName(sub) {
+  return firstText(
+    textOf(sub.native_name),
+    textOf(sub.videoname),
+    textOf(sub.subtype),
+    "射手网字幕",
+  );
+}
+
+function assrtLanguage(sub, fallbackName) {
+  var langlist = (sub.lang && sub.lang.langlist) || {};
+  var has = function (key) {
+    return !!langlist[key];
+  };
+  if (has("langdou") || (has("langchs") && has("langeng")))
+    return { code: "zh-Hans", label: "双语", kind: "bilingual" };
+  if (has("langchs")) return { code: "zh-Hans", label: "简中", kind: "zh-Hans" };
+  if (has("langcht")) return { code: "zh-Hant", label: "繁中", kind: "zh-Hant" };
+  if (has("langeng")) return { code: "en", label: "英文", kind: "en" };
+  if (has("langjpn")) return { code: "ja", label: "日文", kind: "ja" };
+  if (has("langkor")) return { code: "ko", label: "韩文", kind: "ko" };
+  return detectLanguage({
+    name: fallbackName,
+    languages: textOf(sub.lang && sub.lang.desc),
+  });
+}
+
+async function assrtGet(path) {
+  var response = await Widget.http.get(ASSRT_API + path, {
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+      Accept: "application/json, text/plain, */*",
+      "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.6",
+    },
+  });
+  return parseAssrtSubs(
+    response && response.data != null ? response.data : response,
+  );
+}
+
+// 在详情的 filelist 里挑最合适的文件：集数对、语言对、特效(ass)优先。
+function pickAssrtFile(filelist, ctx, subLang) {
+  var best = null;
+  var bestScore = -Infinity;
+  for (var i = 0; i < filelist.length; i++) {
+    var file = filelist[i] || {};
+    var fileName = textOf(file.f);
+    var url = textOf(file.url);
+    if (!fileName || !url) continue;
+    var extMatch = fileName.match(/\.([a-z0-9]+)$/i);
+    var ext = extMatch ? extMatch[1].toLowerCase() : "";
+    if (!SUPPORTED_EXTS[ext]) continue;
+    var score = 0;
+    if (ctx.isTv && ctx.episode) {
+      var ep = episodeOfName(fileName);
+      if (ep === ctx.episode) score += 60;
+      else if (ep > 0) continue; // 包内明确是别集的文件直接跳过
+      var fileSeason = seasonOfName(fileName);
+      if (fileSeason && ctx.season) {
+        if (fileSeason === ctx.season) score += 20;
+        else continue;
+      }
+    }
+    var fileLang = detectLanguage({ name: fileName, languages: "" });
+    if (fileLang.kind === subLang.kind) score += 15;
+    else if (fileLang.kind === "bilingual") score += 12;
+    else if (fileLang.kind === "und") score += 5;
+    if (/特效/.test(fileName)) score += 20;
+    if (CURRENT_STYLE === "effects" || CURRENT_STYLE === "effectsOnly") {
+      if (ext === "ass" || ext === "ssa") score += 25;
+      else score -= 10;
+    } else if (CURRENT_STYLE === "plain") {
+      if (ext === "srt" || ext === "vtt") score += 15;
+    } else if (ext === "ass" || ext === "ssa") score += 5;
+    if (score > bestScore) {
+      bestScore = score;
+      best = { fileName: fileName, url: url, ext: ext };
+    }
+  }
+  return best;
+}
+
+async function fetchAssrt(ctx, langPref, token) {
+  if (!token) return []; // 没填 Token 静默跳过，不影响其他源
+  var queries = [];
+  function addQuery(v) {
+    var t = textOf(v).replace(/\s+/g, " ").trim();
+    if (t.length >= 2 && queries.indexOf(t) === -1) queries.push(t);
+  }
+  if (ctx.isTv && ctx.episode && ctx.season) {
+    if (ctx.title)
+      addQuery(ctx.title + " S" + pad2(ctx.season) + "E" + pad2(ctx.episode));
+    if (ctx.originalTitle)
+      addQuery(
+        ctx.originalTitle + " S" + pad2(ctx.season) + "E" + pad2(ctx.episode),
+      );
+  }
+  addQuery(ctx.title || ctx.originalTitle);
+  queries = queries.slice(0, 3);
+
+  try {
+    var seenIds = {};
+    var candidates = [];
+    for (var q = 0; q < queries.length; q++) {
+      var subs = await assrtGet(
+        "/search?token=" +
+          encodeURIComponent(token) +
+          "&q=" +
+          encodeURIComponent(queries[q]) +
+          "&cnt=15&is_file=1",
+      );
+      for (var i = 0; i < subs.length; i++) {
+        var sub = subs[i] || {};
+        var id = textOf(sub.id);
+        if (!id || seenIds[id]) continue;
+        seenIds[id] = 1;
+        var displayName = assrtDisplayName(sub);
+        var lang = assrtLanguage(sub, displayName);
+        var vote = parseFloat(sub.vote_score);
+        var guessExt = /ass|ssa/i.test(textOf(sub.subtype)) ? "ass" : "srt";
+        candidates.push({
+          sub: sub,
+          id: id,
+          displayName: displayName,
+          lang: lang,
+          vote: isNaN(vote) ? 0 : vote,
+          // 初筛排名：现有评分 + 射手源加分，同等质量射手排前
+          _rank:
+            scoreItem(
+              {
+                name: displayName + " " + textOf(sub.videoname),
+                ext: guessExt,
+                score: isNaN(vote) ? 0 : vote,
+              },
+              ctx,
+              lang,
+              langPref,
+            ) + 15,
+        });
+      }
+    }
+    candidates.sort(function (a, b) {
+      return b._rank - a._rank;
+    });
+    candidates = candidates.slice(0, 8); // 详情请求上限，防限流
+
+    var details = await Promise.all(
+      candidates.map(function (c) {
+        return assrtGet(
+          "/detail?token=" +
+            encodeURIComponent(token) +
+            "&id=" +
+            encodeURIComponent(c.id),
+        ).catch(function () {
+          return [];
+        });
+      }),
+    );
+
+    var out = [];
+    for (var d = 0; d < candidates.length; d++) {
+      var cand = candidates[d];
+      var detail = (details[d] && details[d][0]) || {};
+      var picked = null;
+      if (Array.isArray(detail.filelist) && detail.filelist.length > 0) {
+        picked = pickAssrtFile(detail.filelist, ctx, cand.lang);
+      }
+      if (!picked && textOf(detail.url)) {
+        var singleUrl = textOf(detail.url);
+        var urlExtMatch = singleUrl.split("?")[0].match(/\.([a-z0-9]+)$/i);
+        var singleExt = urlExtMatch
+          ? urlExtMatch[1].toLowerCase()
+          : /ass|ssa/i.test(textOf(cand.sub.subtype))
+            ? "ass"
+            : "srt";
+        if (SUPPORTED_EXTS[singleExt]) {
+          picked = { fileName: "", url: singleUrl, ext: singleExt };
+        }
+      }
+      if (!picked) continue;
+      var fullName =
+        cand.displayName +
+        (picked.fileName ? " " + picked.fileName : "") +
+        " " +
+        textOf(cand.sub.videoname);
+      var isEffects =
+        /特效/.test(fullName) || picked.ext === "ass" || picked.ext === "ssa";
+      out.push({
+        // 射手按片名检索，视为片名命中；无关结果靠 scoreItem 降权排后
+        _titleHit: true,
+        id: "assrt-" + cand.id + (picked.fileName ? "-" + picked.fileName : ""),
+        title:
+          "\u3010\u5c04\u624b\u7f51\u00b7" +
+          cand.lang.label +
+          (isEffects ? "\u00b7\u7279\u6548" : "") +
+          "\u3011" +
+          cand.displayName +
+          (picked.fileName ? " " + picked.fileName : ""),
+        lang: cand.lang.code,
+        count: Math.max(0, Math.round(cand.vote)),
+        url: picked.url,
+        _rank:
+          scoreItem(
+            { name: fullName, ext: picked.ext, score: cand.vote },
+            ctx,
+            cand.lang,
+            langPref,
+          ) + 15,
+      });
+    }
+    return out;
+  } catch (e) {
+    console.warn("[magic.subtitle] 射手网查询失败:", e && e.message);
     return [];
   }
 }
@@ -492,12 +743,22 @@ async function loadSubtitle(params) {
   if (keys.length === 0) return [];
 
   var langPref = firstText(p.langPref) || "zh-Hans";
-  CURRENT_STYLE = firstText(p.subtitleStyle) || "any";
+  CURRENT_STYLE = firstText(p.subtitleStyle) || "effects";
   var maxResults = parseInt(p.maxResults, 10) || 20;
   if (maxResults < 1) maxResults = 20;
   if (maxResults > 50) maxResults = 50;
 
-  var batches = await Promise.all(keys.map(fetchByKey));
+  // 三源并行：射手网（主力，需 Token）+ OpenSubtitles（并行）+ 迅雷（兜底）
+  var allBatches = await Promise.all([
+    Promise.all(keys.map(fetchByKey)),
+    firstText(p.backupSource) !== "off"
+      ? fetchOpenSubtitles(ctx, langPref)
+      : Promise.resolve([]),
+    fetchAssrt(ctx, langPref, firstText(p.assrtToken)),
+  ]);
+  var batches = allBatches[0];
+  var openSubtitlesResults = allBatches[1] || [];
+  var assrtResults = allBatches[2] || [];
   var seen = {};
   var results = [];
 
@@ -543,35 +804,34 @@ async function loadSubtitle(params) {
         lang: lang.code,
         count: isNaN(apiScore) ? 0 : Math.max(0, Math.round(apiScore)),
         url: url,
-        _rank: scoreItem(item, ctx, lang, langPref),
+        // 迅雷降为兜底源：同等质量排在射手/OpenSubtitles 之后
+        _rank: scoreItem(item, ctx, lang, langPref) - 10,
       });
     }
   }
 
+  // 合并三源结果（按 id 去重）
+  var seenResultIds = {};
+  results.forEach(function (r) {
+    seenResultIds[r.id] = 1;
+  });
+  assrtResults.concat(openSubtitlesResults).forEach(function (r) {
+    if (!seenResultIds[r.id]) {
+      seenResultIds[r.id] = 1;
+      results.push(r);
+    }
+  });
+
   // 有片名命中的结果时，只保留命中的，滤掉迅雷模糊查询混入的无关字幕；
   // 一条都没命中时保留全部（可能是英文名命名的正确字幕），靠排序兜底。
-  if (results.some(function (r) { return r._titleHit; })) {
-    results = results.filter(function (r) { return r._titleHit; });
-  }
-
-  // 迅雷没有片名命中的结果（或电视剧没有正确集数）时，启用备用源兜底。
-  var hasGoodXunlei = results.some(function (r) {
-    if (!r._titleHit) return false;
-    if (!ctx.isTv || !ctx.episode) return true;
-    var ep = episodeOfName(r.title);
-    return ep === ctx.episode || ep === 0;
-  });
-  if (!hasGoodXunlei && firstText(p.backupSource) !== "off") {
-    var backup = await fetchOpenSubtitles(ctx, langPref);
-    var seenIds = {};
-    results.forEach(function (r) { seenIds[r.id] = 1; });
-    backup.forEach(function (r) {
-      if (!seenIds[r.id]) results.push(r);
+  if (
+    results.some(function (r) {
+      return r._titleHit;
+    })
+  ) {
+    results = results.filter(function (r) {
+      return r._titleHit;
     });
-    // 备用源有结果时，丢掉迅雷的无关结果，避免列表被噪声占满
-    if (backup.length > 0) {
-      results = results.filter(function (r) { return r._titleHit; });
-    }
   }
 
   // 电视剧且一条正确集数都没有时，宁可返回空，也不要把别集字幕当匹配结果
