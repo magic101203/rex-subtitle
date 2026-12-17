@@ -6,7 +6,7 @@
 var WidgetMetadata = {
   id: "magic.subtitle",
   title: "多源字幕（Magic）",
-  version: "1.5.1",
+  version: "1.5.2",
   requiredVersion: "0.0.1",
   description:
     "多源匹配字幕：射手网(伪)为主力（需填 Token），OpenSubtitles 并行搜索，迅雷兜底；简中与双语、特效 ASS 字幕优先。作者自维护明文版。",
@@ -513,6 +513,8 @@ function parseAssrtSubs(data) {
     }
   }
   if (!obj || typeof obj !== "object") return [];
+  // 实测真实响应是 {sub:{result:"succeed",subs:[...]}}，result 在 sub 里面
+  if (obj.sub && Array.isArray(obj.sub.subs)) return obj.sub.subs;
   var sub = obj.result && obj.result.sub;
   if (sub && Array.isArray(sub.subs)) return sub.subs;
   if (Array.isArray(obj.result && obj.result.subs)) return obj.result.subs;
@@ -666,7 +668,7 @@ async function fetchAssrt(ctx, langPref, token) {
               ctx,
               lang,
               langPref,
-            ) + 15,
+            ) + 45,
         });
       }
     }
@@ -742,7 +744,7 @@ async function fetchAssrt(ctx, langPref, token) {
             ctx,
             cand.lang,
             langPref,
-          ) + 15,
+          ) + 45,
       });
     }
     return out;

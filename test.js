@@ -87,9 +87,9 @@ let openSubtitlesSample = [];
 // 射手网桩数据：搜索返回一条简中特效字幕，详情 filelist 含多集多语言
 const assrtSearchSample = {
   status: 0,
-  result: {
-    sub: {
-      subs: [
+  sub: {
+    result: "succeed",
+    subs: [
         {
           id: 101,
           native_name: "生万物",
@@ -106,15 +106,14 @@ const assrtSearchSample = {
           lang: { desc: "简体中文", langlist: { langchs: true } },
           vote_score: 9,
         },
-      ],
-    },
+    ],
   },
 };
 const assrtDetailSample = {
   status: 0,
-  result: {
-    sub: {
-      subs: [
+  sub: {
+    result: "succeed",
+    subs: [
         {
           id: 101,
           filelist: [
@@ -135,8 +134,7 @@ const assrtDetailSample = {
             },
           ],
         },
-      ],
-    },
+    ],
   },
 };
 
@@ -174,8 +172,8 @@ vm.runInContext(
     sandbox.WidgetMetadata.modules[0].functionName,
     "loadSubtitle",
   );
-  // v1.5.1：版本、默认特效优先、射手 Token 参数
-  assert.strictEqual(sandbox.WidgetMetadata.version, "1.5.1");
+  // v1.5.2：版本、默认特效优先、射手 Token 参数
+  assert.strictEqual(sandbox.WidgetMetadata.version, "1.5.2");
   const styleParam = sandbox.WidgetMetadata.globalParams.find(
     (p) => p.name === "subtitleStyle",
   );
@@ -246,7 +244,7 @@ vm.runInContext(
     "bilingual",
   );
 
-  // v1.5.1：无 Token 时跳过射手源（不发请求、结果无射手网）
+  // v1.5.2：无 Token 时跳过射手源（不发请求、结果无射手网）
   const assrtCallsBefore = requestedUrls.filter((u) =>
     u.includes("api.assrt.net"),
   ).length;
@@ -256,7 +254,7 @@ vm.runInContext(
     "无 Token 结果不应含射手网",
   );
 
-  // v1.5.1：有 Token 时射手特效字幕排前，且从 filelist 挑中正确集数简中 ass
+  // v1.5.2：有 Token 时射手特效字幕排前，且从 filelist 挑中正确集数简中 ass
   const assrtResults = await sandbox.loadSubtitle({
     seriesName: "生万物",
     type: "tv",
@@ -281,7 +279,7 @@ vm.runInContext(
     "同一射手 id 只应取一次详情",
   );
 
-  // v1.5.1：OpenSubtitles 并行搜索——迅雷已有好结果时 OS 结果仍参与排序
+  // v1.5.2：OpenSubtitles 并行搜索——迅雷已有好结果时 OS 结果仍参与排序
   openSubtitlesSample = [
     {
       IDSubtitleFile: "999",
