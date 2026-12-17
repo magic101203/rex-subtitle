@@ -135,7 +135,23 @@ function transformAss(text, opts) {
       continue;
     }
     if (/^\s*Dialogue\s*:/i.test(line)) {
-      out.push(stripInlineStyleOverrides(line));
+      // 除改 Styles 外，再在每行对白开头注入内联颜色/加粗标签：
+      // 有些播放器忽略 Styles 段颜色但认内联标签，双保险。
+      var cleaned = stripInlineStyleOverrides(line);
+      var parts = cleaned.split(",");
+      if (parts.length >= 10) {
+        var head = parts.slice(0, 9).join(",");
+        var body = parts.slice(9).join(",");
+        cleaned =
+          head +
+          ",{\\c" +
+          COLORS[opts.color].replace("&H00", "&H") +
+          "&\\b" +
+          (opts.bold ? "1" : "0") +
+          "}" +
+          body;
+      }
+      out.push(cleaned);
       continue;
     }
     out.push(line);
@@ -229,7 +245,16 @@ function srtToAss(text, opts) {
     var cue = cleanCueText(lines.slice(timeIdx + 1));
     if (!cue) return;
     events.push(
-      "Dialogue: 0," + start + "," + end + ",Default,,0,0,0,," + cue,
+      "Dialogue: 0," +
+        start +
+        "," +
+        end +
+        ",Default,,0,0,0,,{\\c" +
+        COLORS[opts.color].replace("&H00", "&H") +
+        "&\\b" +
+        (opts.bold ? "1" : "0") +
+        "}" +
+        cue,
     );
   });
 

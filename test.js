@@ -443,7 +443,7 @@ vm.runInContext(
   assert.ok(srtAss.includes("&H00B469FF"), "SRT 转 ASS 应含粉色");
   assert.ok(srtAss.includes(",78,"), "xl 字号应为 78");
   assert.ok(
-    srtAss.includes("Dialogue: 0,0:00:01.00,0:00:03.50,Default,,0,0,0,,你好\\N第二行"),
+    srtAss.includes("Dialogue: 0,0:00:01.00,0:00:03.50,Default,,0,0,0,,{\\c&HB469FF&\\b1}你好\\N第二行"),
     "SRT 时间轴/多行/去标签应正确",
   );
   assert.ok(srtAss.includes("0:01:02.25"), "SRT 分钟时间轴应正确");
