@@ -5,7 +5,7 @@
 var WidgetMetadata = {
   id: "magic.subtitle",
   title: "迅雷字幕（Magic）",
-  version: "1.1.0",
+  version: "1.2.0",
   requiredVersion: "0.0.1",
   description:
     "从迅雷字幕库按片名、季集匹配字幕，简中与双语优先；迅雷无结果时用 OpenSubtitles 兜底。作者自维护明文版。",
@@ -23,6 +23,19 @@ var WidgetMetadata = {
         { title: "双语优先", value: "bilingual" },
         { title: "繁体中文优先", value: "zh-Hant" },
         { title: "不区分语言", value: "all" },
+      ],
+    },
+    {
+      name: "subtitleStyle",
+      title: "字幕风格",
+      type: "enumeration",
+      description: "特效字幕指带字体/特效样式的 ASS 字幕，多为字幕组制作",
+      value: "any",
+      enumOptions: [
+        { title: "不限", value: "any" },
+        { title: "特效优先", value: "effects" },
+        { title: "只看特效", value: "effectsOnly" },
+        { title: "简洁优先（SRT）", value: "plain" },
       ],
     },
     {
@@ -59,6 +72,7 @@ var WidgetMetadata = {
 
 var XUNLEI_API = "https://api-shoulei-ssl.xunlei.com/oracle/subtitle";
 var OPENSUBTITLES_API = "https://rest.opensubtitles.org/search";
+var CURRENT_STYLE = "any"; // loadSubtitle 入口设置，供 scoreItem 读取
 var SUPPORTED_EXTS = { srt: 1, ass: 1, ssa: 1, vtt: 1 };
 
 function textOf(value) {
@@ -288,6 +302,18 @@ function scoreItem(item, ctx, lang, langPref) {
   var ext = textOf(item.ext).toLowerCase().replace(/^\./, "");
   if (ext === "ass" || ext === "ssa") score += 4;
   else if (ext === "srt") score += 3;
+
+  // 特效字幕：名称标明特效，或 ASS/SSA 样式字幕（字幕组特效多为此格式）
+  var isEffects =
+    /特效|effects?/i.test(textOf(item.name)) || ext === "ass" || ext === "ssa";
+  if (CURRENT_STYLE === "effects" || CURRENT_STYLE === "effectsOnly") {
+    if (/特效/.test(textOf(item.name))) score += 35;
+    else if (isEffects) score += 25;
+    else score -= 15;
+  } else if (CURRENT_STYLE === "plain") {
+    if (ext === "srt" || ext === "vtt") score += 20;
+    else if (isEffects) score -= 10;
+  }
   return score;
 }
 
@@ -368,7 +394,14 @@ async function fetchOpenSubtitles(ctx, langPref) {
       out.push({
         _titleHit: true,
         id: "opensubtitles-" + (textOf(item.IDSubtitleFile) || dl),
-        title: "\u3010OpenSubtitles\u00b7" + lang.label + "\u3011" + name,
+        title:
+          "\u3010OpenSubtitles\u00b7" +
+          lang.label +
+          (/特效/.test(name) || ext === "ass" || ext === "ssa"
+            ? "\u00b7\u7279\u6548"
+            : "") +
+          "\u3011" +
+          name,
         lang: lang.code,
         count: downloads,
         url: dl,
@@ -391,6 +424,7 @@ async function loadSubtitle(params) {
   if (keys.length === 0) return [];
 
   var langPref = firstText(p.langPref) || "zh-Hans";
+  CURRENT_STYLE = firstText(p.subtitleStyle) || "any";
   var maxResults = parseInt(p.maxResults, 10) || 20;
   if (maxResults < 1) maxResults = 20;
   if (maxResults > 50) maxResults = 50;
@@ -430,7 +464,14 @@ async function loadSubtitle(params) {
           (titleNorm && nameNorm.indexOf(titleNorm) !== -1) ||
           (originalNorm && nameNorm.indexOf(originalNorm) !== -1),
         id: "xunlei-" + (textOf(item.cid) || textOf(item.gcid) || dedupeKey),
-        title: "\u3010\u8fc5\u96f7\u00b7" + lang.label + "\u3011" + name,
+        title:
+          "\u3010\u8fc5\u96f7\u00b7" +
+          lang.label +
+          (/特效/.test(name) || ext === "ass" || ext === "ssa"
+            ? "\u00b7\u7279\u6548"
+            : "") +
+          "\u3011" +
+          name,
         lang: lang.code,
         count: isNaN(apiScore) ? 0 : Math.max(0, Math.round(apiScore)),
         url: url,
@@ -477,6 +518,13 @@ async function loadSubtitle(params) {
         return ep === 0 || ep === ctx.episode;
       });
     }
+  }
+
+  if (CURRENT_STYLE === "effectsOnly") {
+    var effectsOnly = results.filter(function (r) {
+      return /特效/.test(r.title) || /\.(ass|ssa)(\s|$)/i.test(r.title);
+    });
+    if (effectsOnly.length > 0) results = effectsOnly; // 没有特效时保留全部，避免空列表
   }
 
   results.sort(function (a, b2) {
