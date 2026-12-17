@@ -5,7 +5,7 @@
 var WidgetMetadata = {
   id: "magic.subtitle",
   title: "迅雷字幕（Magic）",
-  version: "1.2.0",
+  version: "1.3.0",
   requiredVersion: "0.0.1",
   description:
     "从迅雷字幕库按片名、季集匹配字幕，简中与双语优先；迅雷无结果时用 OpenSubtitles 兜底。作者自维护明文版。",
@@ -284,6 +284,10 @@ function scoreItem(item, ctx, lang, langPref) {
   // 避免只因语言/集数对上就排到前面（实测《生万物》曾混入无关动画字幕）。
   if ((titleNorm || originalNorm) && !titleHit && !originalHit) score -= 70;
   if (ctx.year && textOf(item.name).indexOf(ctx.year) !== -1) score += 8;
+  if (ctx.fileName) {
+    var stemNorm = normalizeForMatch(cleanFileName(ctx.fileName));
+    if (stemNorm.length >= 8 && nameNorm.indexOf(stemNorm) !== -1) score += 50;
+  }
 
   if (ctx.isTv && ctx.episode) {
     var ep = episodeOfName(item.name);
@@ -529,6 +533,13 @@ async function loadSubtitle(params) {
 
   results.sort(function (a, b2) {
     return b2._rank - a._rank;
+  });
+  var seenNames = {};
+  results = results.filter(function (r) {
+    var key = normalizeForMatch(r.title.replace(/^【[^】]*】/, ""));
+    if (seenNames[key]) return false;
+    seenNames[key] = 1;
+    return true;
   });
   return results.slice(0, maxResults).map(function (r) {
     return {
