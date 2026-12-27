@@ -173,7 +173,7 @@ vm.runInContext(
     "loadSubtitle",
   );
   // v1.6.2：版本、默认特效优先、射手 Token 参数
-  assert.strictEqual(sandbox.WidgetMetadata.version, "1.6.2");
+  assert.strictEqual(sandbox.WidgetMetadata.version, "1.6.3");
   const gp = Object.fromEntries(
     sandbox.WidgetMetadata.globalParams.map((x) => [x.name, x]),
   );
@@ -284,6 +284,40 @@ vm.runInContext(
       .length,
     1,
     "同一射手 id 只应取一次详情",
+  );
+
+  // v1.6.3：同片快速重开走缓存，不再发射手请求
+  const assrtCallsAfterFirst = requestedUrls.filter((u) =>
+    u.includes("api.assrt.net"),
+  ).length;
+  await sandbox.loadSubtitle({
+    seriesName: "生万物",
+    type: "tv",
+    season: 1,
+    episode: 2,
+    langPref: "zh-Hans",
+    assrtToken: "testtoken1234567890testtoken1234",
+    maxResults: "20",
+  });
+  assert.strictEqual(
+    requestedUrls.filter((u) => u.includes("api.assrt.net")).length,
+    assrtCallsAfterFirst,
+    "缓存命中时不应再请求射手网",
+  );
+  // v1.6.3：换 Token 不复用旧缓存（会重新请求）
+  await sandbox.loadSubtitle({
+    seriesName: "生万物",
+    type: "tv",
+    season: 1,
+    episode: 2,
+    langPref: "zh-Hans",
+    assrtToken: "othertoken1234567890othertoken12",
+    maxResults: "20",
+  });
+  assert.ok(
+    requestedUrls.filter((u) => u.includes("api.assrt.net")).length >
+      assrtCallsAfterFirst,
+    "换 Token 后应重新请求射手网",
   );
 
   // v1.6.2：OpenSubtitles 并行搜索——迅雷已有好结果时 OS 结果仍参与排序

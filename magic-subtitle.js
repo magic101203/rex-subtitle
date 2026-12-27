@@ -6,7 +6,7 @@
 var WidgetMetadata = {
   id: "magic.subtitle",
   title: "多源字幕（Magic）",
-  version: "1.6.2",
+  version: "1.6.3",
   requiredVersion: "0.0.1",
   description:
     "多源匹配字幕：射手网(伪)为主力（需填 Token），OpenSubtitles 并行搜索，迅雷兜底；简中与双语、特效 ASS 字幕优先。作者自维护明文版。",
@@ -608,19 +608,31 @@ function pickAssrtFile(filelist, ctx, subLang) {
 // 直接复用，不再消耗 5 次/分钟的配额（Rex 若每次重建 JS 环境则自动失效）。
 var ASSRT_CACHE = {};
 var ASSRT_CACHE_TTL = 15 * 60 * 1000;
+var ASSRT_EMPTY_CACHE_TTL = 90 * 1000; // 无结果/被限流时短缓存，避免反复重开继续烧配额
+
+// Token 只以不可逆指纹进缓存键：换 Token 后不复用旧账号的结果，键里不留原文。
+function tokenFingerprint(token) {
+  var h = 5381;
+  for (var i = 0; i < token.length; i++)
+    h = ((h << 5) + h + token.charCodeAt(i)) >>> 0;
+  return token.length + "-" + h.toString(36);
+}
 
 async function fetchAssrt(ctx, langPref, token) {
   if (!token) return []; // 没填 Token 静默跳过，不影响其他源
   var cacheKey = [
     ctx.title,
     ctx.originalTitle,
+    ctx.fileName,
+    ctx.year,
     ctx.season,
     ctx.episode,
     langPref,
     CURRENT_STYLE,
+    tokenFingerprint(token),
   ].join("|");
   var cached = ASSRT_CACHE[cacheKey];
-  if (cached && Date.now() - cached.at < ASSRT_CACHE_TTL) {
+  if (cached && Date.now() - cached.at < (cached.ttl || ASSRT_CACHE_TTL)) {
     return cached.out.slice();
   }
   var queries = [];
@@ -709,19 +721,19 @@ async function fetchAssrt(ctx, langPref, token) {
     });
     candidates = candidates.slice(0, 3); // 详情请求上限，防限流（配额5次/分钟）
 
-    var details = [];
-    for (var di = 0; di < candidates.length; di++) {
-      details.push(
-        await assrtGet(
+    // 详情并行取：请求次数不变（仍最多 3 条，不多吃配额），列表出得更快
+    var details = await Promise.all(
+      candidates.map(function (cand) {
+        return assrtGet(
           "/detail?token=" +
             encodeURIComponent(token) +
             "&id=" +
-            encodeURIComponent(candidates[di].id),
+            encodeURIComponent(cand.id),
         ).catch(function () {
           return [];
-        }),
-      );
-    }
+        });
+      }),
+    );
 
     var out = [];
     for (var d = 0; d < candidates.length; d++) {
@@ -773,9 +785,11 @@ async function fetchAssrt(ctx, langPref, token) {
           ) + 45,
       });
     }
-    if (out.length > 0) {
-      ASSRT_CACHE[cacheKey] = { at: Date.now(), out: out.slice() };
-    }
+    ASSRT_CACHE[cacheKey] = {
+      at: Date.now(),
+      out: out.slice(),
+      ttl: out.length > 0 ? ASSRT_CACHE_TTL : ASSRT_EMPTY_CACHE_TTL,
+    };
     return out;
   } catch (e) {
     console.warn("[magic.subtitle] 射手网查询失败:", e && e.message);
